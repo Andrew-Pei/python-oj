@@ -5,6 +5,10 @@
   var meta = window.OJ_DATA.meta;
   var GRADES = ['初2029级', '初2028级', '初2027级', '高2029级', '高2028级', '高2027级'];
   var DEFAULT_GRADE = '初2029级';
+  // 教师端隐藏名单：历史测试残留账号，不进成绩表/切班列表/统计。
+  // 测试登录账号 测试/0/0 本身仍可登录学生视角，但其成绩记录不对外显示。
+  var HIDDEN_NAMES = { '测试': 1, '小明': 1, '测试生': 1, '云测': 1, '云测2': 1 };
+  function isHiddenName(n) { return !!HIDDEN_NAMES[String(n || '').trim()]; }
   // 云端历史数据用「初一(N)班 M号」表示初2029级；键名沿用该格式以兼容老成绩
   function normalizeKlass(s) { return String(s || '').replace(/^初一(?=\()/, '初2029级'); }
   function canonKlass(s) { return String(s || '').replace(/^初2029级(?=\()/, '初一'); }
@@ -45,11 +49,19 @@
     Object.keys(d.settings).forEach(function (k) {
       if (data.settings[k] === undefined) data.settings[k] = d.settings[k];
     });
+    // 线上标题变化时同步一次，避免老浏览器 localStorage 里的旧标题一直覆盖新值；
+    // 教师后续在「课程设置」里改的网站名称不会被反复覆盖
+    if (data.settings.siteTitleVersion !== meta.title) {
+      data.settings.siteTitle = meta.title;
+      data.settings.siteTitleVersion = meta.title;
+    }
     if (!Array.isArray(data.students)) data.students = [];
     if (!Array.isArray(data.pending)) data.pending = [];
     if (!data.machineId) { data.machineId = uid().slice(1, 6); }
     // 本地老格式升级为带年级的新文本；云端读取仍走 canonKlass 兼容旧键
     data.students.forEach(function (s) { s.klass = normalizeKlass(s.klass); });
+    // 清除历史测试残留账号及其成绩
+    data.students = data.students.filter(function (s) { return !isHiddenName(s.name); });
     dedupeStudents();
     save();
   } catch (e) { data = defaults(); }
@@ -192,35 +204,50 @@
     });
     var byWeek = weeks.map(function (w) {
       var ps = w.problems, ws = 0, wmax = 0, wdone = 0;
+      var bscore = 0, bmax = 0, bdone = 0, btotal = 0;
+      var adone = 0, atotal = 0;
       ps.forEach(function (p) {
         wmax += p.points;
         var r = sub[p.id];
-        if (r) {
-          var sc = r.bestScore || r.score || 0;
-          ws += sc;
-          if (sc >= p.points) wdone++;
+        var sc = r ? (r.bestScore || r.score || 0) : 0;
+        ws += sc;
+        if (sc >= p.points) wdone++;
+        if (!p.adv) {
+          btotal++; bmax += p.points; bscore += sc;
+          if (sc >= p.points) bdone++;
+        } else {
+          atotal++;
+          if (sc >= p.points) adone++;
         }
       });
-      return { week: w.id, title: w.title, exam: !!w.exam, score: ws, max: wmax, done: wdone, total: ps.length };
+      return { week: w.id, title: w.title, exam: !!w.exam, score: ws, max: wmax, done: wdone, total: ps.length,
+        basicScore: bscore, basicMax: bmax, basicDone: bdone, basicTotal: btotal,
+        advDone: adone, advTotal: atotal };
+    });
+    // 完成度：某周基础任务全部完成记 1 分，某周进阶任务全部完成记 2 分（仅用于排序，不显示）
+    var completion = 0;
+    byWeek.forEach(function (w) {
+      if (w.basicTotal > 0 && w.basicDone === w.basicTotal) completion += 1;
+      if (w.advTotal > 0 && w.advDone === w.advTotal) completion += 2;
     });
     return {
-      solved: solved, tried: tried, score: score,
+      solved: solved, tried: tried, score: score, completion: completion,
       max: meta.totalPoints || all.reduce(function (a, p) { return a + p.points; }, 0),
       total: all.length, byWeek: byWeek
     };
   }
 
   function leaderboard() {
-    return data.students.map(function (s) {
+    return data.students.filter(function (s) { return !isHiddenName(s.name); }).map(function (s) {
       var p = progress(s);
       return {
         id: s.id, name: s.name, klass: s.klass, no: studentNo(s),
-        solved: p.solved, score: p.score, max: p.max,
+        solved: p.solved, score: p.score, completion: p.completion, max: p.max,
         grade: gradeOf(s.klass), cn: classNo(s.klass),
         rate: p.tried ? Math.round(p.solved / p.tried * 100) : 0,
         lastAt: Math.max.apply(null, [0].concat(Object.keys(s.submissions).map(function (k) { return s.submissions[k].lastAt || 0; })))
       };
-    }).sort(function (a, b) { return b.score - a.score || b.solved - a.solved || a.name.localeCompare(b.name, 'zh'); });
+    }).sort(function (a, b) { return b.completion - a.completion || b.solved - a.solved || a.name.localeCompare(b.name, 'zh'); });
   }
 
   /* CSV 工具 */
@@ -322,7 +349,13 @@
   /* 把云端流水合并进本机：同一学生同一题只保留最高分 */
   function mergeCloudRows(rows) {
     var best = {}, added = 0, updated = 0;
+    // 只接纳题库内 pid，忽略探针/脏数据（如误写入的 __probe__ 记录），避免生成幽灵学生
+    var validPid = {};
+    (window.OJ_DATA.weeks || []).forEach(function (w) {
+      (w.problems || []).forEach(function (p) { validPid[p.id] = 1; });
+    });
     (rows || []).forEach(function (r) {
+      if (!validPid[String(r.pid)]) return;
       var k = String(r.student_key) + '||' + String(r.pid);
       var sc = Number(r.score) || 0;
       if (!best[k] || sc > Number(best[k].score || 0)) best[k] = r;
@@ -331,7 +364,7 @@
       var r = best[k], sc = Number(r.score) || 0, mx = Number(r.max_score) || 0;
       var at = Date.parse(r.submitted_at); if (isNaN(at)) at = Date.now();
       var name = String(r.name || '').trim(), klass = String(r.klass || '').trim();
-      if (!name || !r.pid) return;
+      if (!name || !r.pid || isHiddenName(name)) return;
       var s = findStudent(name, klass);
       if (!s) {
         // 宽松匹配：姓名 + 年级 + 班号 + 学号（兼容清洗前自由格式，同时隔离跨年级同名同班）
@@ -373,6 +406,7 @@
     get settings() { return data.settings; },
     get machineId() { return data.machineId; },
     save: save, current: current, ensureStudent: ensureStudent, switchStudent: switchStudent, classNo: classNo, classLabel: classLabel,
+    visibleStudents: function () { return data.students.filter(function (s) { return !isHiddenName(s.name); }); },
     grades: GRADES, defaultGrade: DEFAULT_GRADE, gradeOf: gradeOf, makeKlass: makeKlass, canonKlass: canonKlass,
     submit: submit, progress: progress, leaderboard: leaderboard,
     exportSummaryCSV: exportSummaryCSV, exportDetailCSV: exportDetailCSV,

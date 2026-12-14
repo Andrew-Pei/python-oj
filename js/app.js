@@ -11,7 +11,7 @@
   var teacherMode = false;          // 教师账号登录：无学生身份，只进教师端
   var switchClassFilter = '';
   var teacherClassFilter = '';
-  var teacherSort = { key: 'score', dir: 'desc' };
+  var teacherSort = { key: 'completion', dir: 'desc' };
   var TEACHER_LOGIN = { name: 'admin', c: 0, k: 0 };
   var TEST_LOGIN = { name: '测试', c: 0, k: 0 };
   var Cloud = window.OJCloud;
@@ -137,13 +137,30 @@
     var c = Store.classNo(klass);
     return g + (c === null ? '' : '(' + c + ')班');
   }
+  // 班级下拉排序：年级按预设顺序，班号按数字升序，其他年级/未知班号排最后
+  function groupKeyCompare(a, b) {
+    function parts(k) {
+      var p = String(k).split('|');
+      return { g: p[0] || '', c: p[1] || '' };
+    }
+    var pa = parts(a), pb = parts(b);
+    var ga = Store.grades.indexOf(pa.g), gb = Store.grades.indexOf(pb.g);
+    if (ga < 0) ga = Store.grades.length;
+    if (gb < 0) gb = Store.grades.length;
+    if (ga !== gb) return ga - gb;
+    var ca = parseInt(pa.c, 10), cb = parseInt(pb.c, 10);
+    if (isNaN(ca)) ca = 9999;
+    if (isNaN(cb)) cb = 9999;
+    if (ca !== cb) return ca - cb;
+    return String(a).localeCompare(String(b), 'zh');
+  }
   function switchChips(existing) {
     var groups = {};
     existing.forEach(function (s) {
       var k = classGroupKey(s.klass);
       (groups[k] = groups[k] || []).push(s);
     });
-    var keys = Object.keys(groups).sort(function (a, b) { return a.localeCompare(b, 'zh'); });
+    var keys = Object.keys(groups).sort(groupKeyCompare);
     if (switchClassFilter !== '' && !groups[switchClassFilter]) switchClassFilter = '';
     var list = switchClassFilter !== '' ? groups[switchClassFilter] : existing;
     return '<div class="identity-existing">' +
@@ -158,7 +175,7 @@
       }).join('') + '</div></div>';
   }
   function renderIdentity() {
-    var existing = Store.data.students;
+    var existing = Store.visibleStudents();
     modal.innerHTML = '<div class="modal-card identity-card">' +
       '<div class="identity-head"><div class="logo-mark">OJ</div><h1>' + esc(Store.settings.siteTitle) + '</h1></div>' +
       '<div class="identity-body">' +
@@ -459,7 +476,7 @@
     });
     if (teacherClassFilter !== '' && !classGroups[teacherClassFilter]) teacherClassFilter = '';
     if (teacherClassFilter !== '') rows = classGroups[teacherClassFilter];
-    // 排序：学号（先按班号再按学号）或得分
+    // 排序：学号（先按班号再按学号）或完成度（基础题1分+进阶题2分，权重不显示）
     var dirMul = teacherSort.dir === 'asc' ? 1 : -1;
     rows = rows.slice().sort(function (a, b) {
       if (teacherSort.key === 'no') {
@@ -470,11 +487,11 @@
         var nb = b.no === null || b.no === undefined ? 9999 : b.no;
         return dirMul * (ga.localeCompare(gb, 'zh') || ca - cb || na - nb) || a.name.localeCompare(b.name, 'zh');
       }
-      return dirMul * ((a.score || 0) - (b.score || 0)) || (b.solved || 0) - (a.solved || 0) || a.name.localeCompare(b.name, 'zh');
+      return dirMul * ((a.completion || 0) - (b.completion || 0)) || (b.solved || 0) - (a.solved || 0) || a.name.localeCompare(b.name, 'zh');
     });
     // 为每个学生附加逐周完成情况（W01–W16）
     var stuById = {};
-    Store.data.students.forEach(function (s) { stuById[s.id] = s; });
+    Store.visibleStudents().forEach(function (s) { stuById[s.id] = s; });
     rows.forEach(function (r) {
       var s = stuById[r.id];
       r.byWeek = s ? Store.progress(s).byWeek : [];
@@ -483,15 +500,15 @@
     var allTotal = allRows.length;
     var avg = total ? Math.round(rows.reduce(function (a, r) { return a + r.score; }, 0) / total) : 0;
     var arrow = teacherSort.dir === 'asc' ? ' ↑' : ' ↓';
-    function th(key, label) {
+    function th(key, label, tip) {
       var on = teacherSort.key === key;
-      return '<th data-act="tsort" data-key="' + key + '" class="sortable' + (on ? ' on' : '') + '" title="' + (key === 'no' ? '按班级、学号排序' : '点击排序') + '">' + label + (on ? arrow : '') + '</th>';
+      return '<th data-act="tsort" data-key="' + key + '" class="sortable' + (on ? ' on' : '') + '" title="' + (tip || (key === 'no' ? '按班级、学号排序' : '点击排序')) + '">' + label + (on ? arrow : '') + '</th>';
     }
     var statIds = {};
     rows.forEach(function (r) { statIds[r.id] = true; });
     var weekStat = allWeeks.map(function (w) {
       var done = 0, full = 0;
-      Store.data.students.forEach(function (s) {
+      Store.visibleStudents().forEach(function (s) {
         if (!statIds[s.id]) return;
         var sc = w.problems.reduce(function (a, p) { var r = s.submissions[p.id]; return a + (r ? (r.bestScore || r.score) : 0); }, 0);
         var mx = w.problems.reduce(function (a, p) { return a + p.points; }, 0);
@@ -500,9 +517,9 @@
       return { w: w, done: done, full: full };
     });
     var body = '<div class="crumb"><a href="#/home">课程</a> / 教师端</div>' +
-      '<h1 class="page-title">教师端 <span class="tag">' +
-      (cloudState === 'ok' ? '云端' : cloudState === 'syncing' ? '同步中' : cloudState === 'error' ? '同步失败' : '本机') + '</span></h1>' +
-      (cloudState === 'error' && cloudError ? '<p class="muted small">云端错误：' + esc(cloudError) + '</p>' : '') +
+      '<h1 class="page-title">教师端 <span class="tag"' +
+      (cloudState === 'error' ? ' title="' + esc(cloudError) + '"' : '') + '>' +
+      (cloudState === 'ok' ? '云端' : cloudState === 'syncing' ? '同步中' : cloudState === 'error' ? '同步失败：' + esc(cloudError) : '本机') + '</span></h1>' +
       (cloudState === 'ok' && cloudAt ? '<p class="muted small">上次同步：' + new Date(cloudAt).toLocaleTimeString('zh-CN') + '</p>' : '') +
       '<div class="stat-cards"><div class="stat-card"><b>' + total + '</b><span>学生</span></div>' +
       '<div class="stat-card"><b>' + avg + '</b><span>平均分 / ' + DATA.meta.totalPoints + '</span></div>' +
@@ -511,7 +528,7 @@
       '<section class="section"><div class="section-head"><h2>成绩报表</h2><div class="btn-row">' +
       '<select id="teacher-class" class="switch-select" title="按班级筛选">' +
       '<option value="">全部班级 · ' + allTotal + ' 人</option>' +
-      Object.keys(classGroups).sort(function (a, b) { return a.localeCompare(b, 'zh'); }).map(function (k) {
+      Object.keys(classGroups).sort(groupKeyCompare).map(function (k) {
         return '<option value="' + esc(k) + '"' + (teacherClassFilter === k ? ' selected' : '') + '>' +
           esc(classGroupLabel(classGroups[k][0].klass)) + ' · ' + classGroups[k].length + ' 人</option>';
       }).join('') + '</select>' +
@@ -521,18 +538,21 @@
       '<button class="btn small" data-act="cloud-refresh">刷新</button>' +
       '<button class="btn small" data-act="cloud-full" title="清空同步记录，重新拉取全部成绩">全量同步</button>' +
       '<input type="file" id="import-file" accept=".csv,text/csv" multiple hidden></div></div>' +
-      '<div class="table-wrap"><table class="table"><thead><tr><th>姓名</th><th>班级</th>' + th('no', '学号') + th('score', '得分') + '<th>完成度</th><th>最近提交</th>' +
-      '<th class="week-th" title="每周任务：深=全对，浅=部分，空=未做，E=测评">逐周完成</th></tr></thead><tbody>' +
+      '<div class="table-wrap"><table class="table"><thead><tr><th>姓名</th><th>班级</th>' + th('no', '学号') +
+      th('completion', '完成度', '点击按完成度排序：某周基础任务全完成记1，某周进阶任务全完成记2；黑=全完成，灰=基础完成，浅灰=部分，空=未做，E=测评').replace('class="sortable', 'class="week-th sortable') +
+      '<th>最近提交</th></tr></thead><tbody>' +
       (rows.length ? rows.map(function (r) {
         var cells = (r.byWeek || []).map(function (w) {
-          var cls = w.score >= w.max && w.max > 0 ? 'wk-full' : (w.score > 0 ? 'wk-part' : 'wk-none');
-          return '<span class="wk ' + cls + '" title="第' + w.week + '周 ' + esc(w.title) + '：' + w.score + '/' + w.max + ' 分' + (w.exam ? '（测评）' : '') + '">' + (w.exam ? 'E' : w.week) + '</span>';
+          var basicAll = w.basicMax > 0 && w.basicScore >= w.basicMax;
+          var cls = w.score >= w.max && w.max > 0 ? 'wk-full' : (basicAll ? 'wk-basic' : (w.score > 0 ? 'wk-part' : 'wk-none'));
+          var tip = '第' + w.week + '周 ' + esc(w.title) + '：' + w.score + '/' + w.max + ' 分' +
+            (w.basicTotal ? '；基础 ' + w.basicDone + '/' + w.basicTotal + (basicAll ? '（已完成）' : '') : '') + (w.exam ? '（测评）' : '');
+          return '<span class="wk ' + cls + '" title="' + tip + '">' + (w.exam ? 'E' : w.week) + '</span>';
         }).join('');
-        return '<tr><td><b>' + esc(r.name) + '</b></td><td>' + esc(Store.classLabel(r.klass)) + '</td><td>' + (r.no === null || r.no === undefined ? '—' : r.no) + '</td><td><b>' + r.score + '</b></td>' +
-          '<td><div class="mini-bar"><i style="width:' + Math.round(r.score / r.max * 100) + '%"></i></div></td>' +
-          '<td class="muted small">' + (r.lastAt ? new Date(r.lastAt).toLocaleString('zh-CN') : '—') + '</td>' +
-          '<td><div class="week-cells">' + (cells || '<span class="muted small">—</span>') + '</div></td></tr>';
-      }).join('') : '<tr><td colspan="7" class="empty">暂无数据</td></tr>') + '</tbody></table></div></section>' +
+        return '<tr><td><b>' + esc(r.name) + '</b></td><td>' + esc(Store.classLabel(r.klass)) + '</td><td>' + (r.no === null || r.no === undefined ? '—' : r.no) + '</td>' +
+          '<td><div class="week-cells">' + (cells || '<span class="muted small">—</span>') + '</div></td>' +
+          '<td class="muted small">' + (r.lastAt ? new Date(r.lastAt).toLocaleString('zh-CN') : '—') + '</td></tr>';
+      }).join('') : '<tr><td colspan="5" class="empty">暂无数据</td></tr>') + '</tbody></table></div></section>' +
       '<section class="section"><div class="section-head"><h2>各周完成情况</h2><span class="muted small">做过 / 全对</span></div>' +
       '<div class="stat-list">' + weekStat.map(function (x) {
         return '<div class="stat-row"><span class="sr-name">W' + String(x.w.id).padStart(2, '0') + ' ' + esc(x.w.title) + (x.w.exam ? ' <span class="tag exam-tag">测评</span>' : '') + '</span>' +
@@ -746,14 +766,14 @@
     cloudState = 'syncing'; render();
     var since = forceFull ? '' : getCursor();
     Cloud.pullAll(since).then(function (r) {
-      if (!r.ok) { cloudState = 'error'; cloudError = r.error || '未知错误'; render(); return; }
+      if (!r.ok) { cloudState = 'error'; cloudError = r.reason || '未知错误'; render(); return; }
       Store.mergeCloudRows(r.rows);
       var next = since;
       (r.rows || []).forEach(function (row) {
         if (row.submitted_at && (!next || String(row.submitted_at) > next)) next = String(row.submitted_at);
       });
       if (next) setCursor(next);
-      cloudState = 'ok'; cloudAt = Date.now();
+      cloudState = 'ok'; cloudAt = Date.now(); cloudError = '';
       render();
     });
   }
