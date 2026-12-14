@@ -401,6 +401,14 @@
 
   function resetAll() { data = defaults(); save(); }
 
+  // 只清本机学生与提交，保留教师设置；随后从云端重建成绩
+  function resetStudents() {
+    data.students = [];
+    data.pending = [];
+    data.currentId = null;
+    save();
+  }
+
   window.OJStore = {
     get data() { return data; },
     get settings() { return data.settings; },
@@ -410,7 +418,7 @@
     grades: GRADES, defaultGrade: DEFAULT_GRADE, gradeOf: gradeOf, makeKlass: makeKlass, canonKlass: canonKlass,
     submit: submit, progress: progress, leaderboard: leaderboard,
     exportSummaryCSV: exportSummaryCSV, exportDetailCSV: exportDetailCSV,
-    importDetailCSV: importDetailCSV, resetAll: resetAll, csvParse: csvParse,
+    importDetailCSV: importDetailCSV, resetAll: resetAll, resetStudents: resetStudents, csvParse: csvParse,
     queuePush: queuePush, pending: pending, dropPending: dropPending,
     mergeCloudRows: mergeCloudRows
   };

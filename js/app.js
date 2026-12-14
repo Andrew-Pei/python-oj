@@ -567,7 +567,9 @@
       '<label><input type="checkbox" name="sequentialUnlock" ' + (Store.settings.sequentialUnlock ? 'checked' : '') + '> 按周顺序解锁</label>' +
       '<label><input type="checkbox" name="examShowFeedback" ' + (Store.settings.examShowFeedback ? 'checked' : '') + '> 测评显示详细反馈</label></div>' +
       '<button class="btn primary" type="submit">保存</button></form>' +
-      '<div class="danger-zone"><div><b>清空本机成绩</b></div>' +
+      '<div class="danger-zone"><div><b>从云端重建成绩</b><div class="muted small">清除本机缓存的 ' + Store.data.students.length + ' 人，只保留云端实际提交；教师设置不变。</div></div>' +
+      '<button class="btn small" data-act="rebuild-cloud">重建</button></div>' +
+      '<div class="danger-zone"><div><b>清空全部本机数据</b><div class="muted small">含教师设置，密码将恢复默认。</div></div>' +
       '<button class="btn danger" data-act="reset">清空</button></div></section>';
     return shell('teacher', body);
   }
@@ -962,6 +964,13 @@
       if (teacherSort.key === key) teacherSort.dir = teacherSort.dir === 'asc' ? 'desc' : 'asc';
       else teacherSort = { key: key, dir: key === 'no' ? 'asc' : 'desc' };
       render();
+    } else if (act === 'rebuild-cloud') {
+      if (confirm('清除本机 ' + Store.data.students.length + ' 人的缓存，从云端重新拉取？未上传的待传提交会丢失，教师设置保留。')) {
+        Store.resetStudents();
+        cloudState = '';
+        syncClass();
+        toast('正在从云端重建…', 'ok');
+      }
     } else if (act === 'reset') {
       if (confirm('清空全部成绩与身份？不可撤销。')) {
         if (confirm('确认清空？建议先导出备份。')) {
