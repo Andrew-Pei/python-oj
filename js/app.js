@@ -770,6 +770,7 @@
     Cloud.pullAll(since).then(function (r) {
       if (!r.ok) { cloudState = 'error'; cloudError = r.reason || '未知错误'; render(); return; }
       Store.mergeCloudRows(r.rows);
+      if (forceFull && !(r.rows || []).length) toast('云端暂无成绩记录', 'warn');
       var next = since;
       (r.rows || []).forEach(function (row) {
         if (row.submitted_at && (!next || String(row.submitted_at) > next)) next = String(row.submitted_at);
@@ -968,8 +969,9 @@
       if (confirm('清除本机 ' + Store.data.students.length + ' 人的缓存，从云端重新拉取？未上传的待传提交会丢失，教师设置保留。')) {
         Store.resetStudents();
         cloudState = '';
-        syncClass();
-        toast('正在从云端重建…', 'ok');
+        setCursor('');
+        syncClass(true);
+        toast('正在从云端全量重建…', 'ok');
       }
     } else if (act === 'reset') {
       if (confirm('清空全部成绩与身份？不可撤销。')) {
