@@ -874,8 +874,9 @@
         return;
       }
       if (!cNo) return;
-      // 严格白名单：年级 + 姓名 + 班级 + 学号 必须同时命中名单
-      if (!rosterFind(name, grade, cNo, no)) { toast('名单中查无此人，请核对年级、姓名、班级、学号', 'warn'); return; }
+      // 免白名单年级（如花石2029级）：任意姓名 + 班号 + 学号均可进入，不校验名单
+      // 其余年级：年级 + 姓名 + 班级 + 学号 必须同时命中名单
+      if (!Store.isOpenGrade(grade) && !rosterFind(name, grade, cNo, no)) { toast('名单中查无此人，请核对年级、姓名、班级、学号', 'warn'); return; }
       klass = Store.makeKlass(grade, cNo, no);
       teacherMode = false;
       Store.ensureStudent(name, klass, no); render(); toast('欢迎，' + name, 'ok');

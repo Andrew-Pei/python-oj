@@ -3,8 +3,11 @@
   'use strict';
   var KEY = 'oj_data_v1';
   var meta = window.OJ_DATA.meta;
-  var GRADES = ['初2029级', '初2028级', '初2027级', '高2029级', '高2028级', '高2027级'];
+  var GRADES = ['初2029级', '初2028级', '初2027级', '高2029级', '高2028级', '高2027级', '花石2029级'];
   var DEFAULT_GRADE = '初2029级';
+  // 免白名单年级：登录时不校验名单，任意「姓名 + 班号 + 学号」均可进入
+  var OPEN_GRADES = { '花石2029级': 1 };
+  function isOpenGrade(g) { return !!OPEN_GRADES[String(g || '').trim()]; }
   // 教师端隐藏名单：历史测试残留账号，不进成绩表/切班列表/统计。
   // 测试登录账号 测试/0/0 本身仍可登录学生视角，但其成绩记录不对外显示。
   var HIDDEN_NAMES = { '测试': 1, '小明': 1, '测试生': 1, '云测': 1, '云测2': 1 };
@@ -15,7 +18,7 @@
   function gradeOf(klass) {
     var s = String(klass || '').trim();
     if (/^初一/.test(s)) return '初2029级'; // 兼容老格式「初一(18)班」「初一一十八班」
-    var m = s.match(/^(初|高)\d{4}级/);
+    var m = s.match(/^(花石|初|高)\d{4}级/);
     return m ? m[0] : '';
   }
   function makeKlass(grade, cNo, no) {
@@ -415,7 +418,7 @@
     get machineId() { return data.machineId; },
     save: save, current: current, ensureStudent: ensureStudent, switchStudent: switchStudent, classNo: classNo, classLabel: classLabel,
     visibleStudents: function () { return data.students.filter(function (s) { return !isHiddenName(s.name); }); },
-    grades: GRADES, defaultGrade: DEFAULT_GRADE, gradeOf: gradeOf, makeKlass: makeKlass, canonKlass: canonKlass,
+    grades: GRADES, defaultGrade: DEFAULT_GRADE, isOpenGrade: isOpenGrade, gradeOf: gradeOf, makeKlass: makeKlass, canonKlass: canonKlass,
     submit: submit, progress: progress, leaderboard: leaderboard,
     exportSummaryCSV: exportSummaryCSV, exportDetailCSV: exportDetailCSV,
     importDetailCSV: importDetailCSV, resetAll: resetAll, resetStudents: resetStudents, csvParse: csvParse,
