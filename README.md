@@ -1,3 +1,5 @@
+> 📦 本仓库已统一收纳至总仓 [info-courseware](https://github.com/Andrew-Pei/info-courseware)，新地址：<https://andrew-pei.github.io/info-courseware/python-oj/>。此仓库仅作历史存档，后续更新请到总仓的 `python-oj/` 目录。
+
 # 信息科技 · Python OJ
 
 配套《Python 编程入门 16 周》课件的在线评测系统。纯静态网页，判题在浏览器内完成（Skulpt 解释器），**不需要服务器、不需要联网**，代码不会上传到任何地方。
